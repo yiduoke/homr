@@ -150,16 +150,24 @@ class MeterCarryTest(unittest.TestCase):
     def test_a_page_without_a_signature_continues_the_carried_meter(self) -> None:
         self.assertEqual(page_meter([_twelve_eight(3)], Fraction(3, 2)), Fraction(3, 2))
 
-    def test_a_misread_signature_is_not_carried(self) -> None:
+    def test_a_printed_signature_is_carried_without_bar_confirmation(self) -> None:
+        # the bars do not follow the printed 3/4 (twelve-eight bars), the signature still stands
         staff = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
-        self.assertIsNone(page_meter([staff], None))
+        self.assertEqual(page_meter([staff], None), Fraction(3, 4))
+        # even when the page's bars are mostly misfits (Chopin Op. 10/10 page 1: 7 of 19 filled)
+        staff = _symbols("timeSignature_12/8 . . . . .\n") + _twelve_eight(1)
+        self.assertEqual(page_meter([staff], Fraction(3, 4)), Fraction(3, 2))
+
+    def test_the_last_printed_signature_wins(self) -> None:
+        first = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        second = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
+        self.assertEqual(page_meter([first, second], None), Fraction(3, 4))
 
     def test_a_meter_the_bars_do_not_follow_is_dropped(self) -> None:
         self.assertIsNone(page_meter([_twelve_eight(3)], Fraction(3, 4)))
 
-    def test_one_filled_bar_is_not_a_confirmation(self) -> None:
-        staff = _twelve_eight(1, "timeSignature_12/8 . . . . .\n")
-        self.assertIsNone(page_meter([staff], None))
+    def test_one_filled_bar_is_not_a_confirmation_of_a_carried_meter(self) -> None:
+        self.assertIsNone(page_meter([_twelve_eight(1)], Fraction(3, 2)))
 
     def test_a_printed_change_replaces_the_carried_meter(self) -> None:
         staff = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
@@ -212,7 +220,7 @@ class MeterCarryRunTest(unittest.TestCase):
             self.assertEqual(carry.meter, Fraction(3, 2))
             carry.page("p3", main.RecognizedPage("p3", [other], ""))
             self.assertEqual(calls, [Fraction(3, 2)])  # printed change: not read again
-            self.assertIsNone(carry.meter)  # 3/4 is not confirmed by 12/8 bars
+            self.assertEqual(carry.meter, Fraction(3, 4))  # printed: carried without confirmation
 
 
 if __name__ == "__main__":

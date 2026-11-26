@@ -144,12 +144,21 @@ def last_printed_meter(symbols: list[EncodedSymbol]) -> Fraction | None:
 
 def page_meter(staffs: list[list[EncodedSymbol]], meter: Fraction | None) -> Fraction | None:
     """
-    The meter to carry from a page to the next one: the meter in force at the end of the page
-    (the last time signature printed on it, else meter, the one carried in), but only when the
-    bars of the page confirm it: at least two bars under that meter fill it and they are
-    the majority of the bars under it. A misread time signature, or a meter that the page's
-    bars don't follow, is not carried on (None: the next page falls back to its own bars).
+    The meter to carry from a page to the next one: the meter in force at the end of the page.
+    A time signature printed on the page is carried on as it is, until another is printed (the
+    notation's own rule; the bars of a page with a printed signature may be misread without
+    the signature being wrong). Without a printed one, the carried-in meter (meter) continues
+    only when the bars of the page confirm it: at least two bars under that meter fill it and
+    they are the majority of the bars under it, else None (the next page falls back to its own
+    bars).
     """
+    printed_here = None
+    for staff in staffs:
+        printed = last_printed_meter(staff)
+        if printed is not None:
+            printed_here = printed
+    if printed_here is not None:
+        return printed_here
     running = meter
     governed = filled = 0
     final_bars: list[tuple[Fraction | None, bool]] = []
