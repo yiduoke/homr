@@ -17,6 +17,9 @@ by the caller (the one in force from earlier staffs), else the writer's own gues
 length of the bars of this staff.
 """
 
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -137,6 +140,73 @@ def last_printed_meter(symbols: list[EncodedSymbol]) -> Fraction | None:
             except ValueError:
                 continue
     return result
+
+
+def page_meter(staffs: list[list[EncodedSymbol]], meter: Fraction | None) -> Fraction | None:
+    """
+    The meter to carry from a page to the next one: the meter in force at the end of the page
+    (the last time signature printed on it, else meter, the one carried in), but only when the
+    bars of the page confirm it: at least two bars under that meter fill it and they are
+    the majority of the bars under it. A misread time signature, or a meter that the page's
+    bars don't follow, is not carried on (None: the next page falls back to its own bars).
+    """
+    running = meter
+    governed = filled = 0
+    final_bars: list[tuple[Fraction | None, bool]] = []
+    for staff in staffs:
+        for bar in closed_bars(staff):
+            in_force = bar.printed_meter if bar.printed_meter is not None else running
+            if in_force is not None:
+                final_bars.append((in_force, bar.fills(in_force)))
+        printed = last_printed_meter(staff)
+        if printed is not None:
+            running = printed
+    if running is None:
+        return None
+    for in_force, fills in final_bars:
+        if in_force == running:
+            governed += 1
+            filled += fills
+    return running if filled >= 2 and filled * 2 > governed else None
+
+
+def prints_other_meter(staffs: list[list[EncodedSymbol]], meter: Fraction) -> bool:
+    """True when the page prints a time signature of another length than meter."""
+    return any(
+        symbol.rhythm.startswith("timeSignature") and _printed_length(symbol) not in (None, meter)
+        for staff in staffs
+        for symbol in staff
+    )
+
+
+def _printed_length(symbol: EncodedSymbol) -> Fraction | None:
+    try:
+        return meter_length(symbol.rhythm)
+    except ValueError:
+        return None
+
+
+def meter_carry_enabled() -> bool:
+    """HOMR_METER_CARRY=1: the meter of a page is carried over to the reranking of the next."""
+    return os.environ.get("HOMR_METER_CARRY", "0") == "1"
+
+
+_carried_process: list[Fraction | None] = [None]
+
+
+@contextmanager
+def carried_meter(meter: Fraction | None) -> Iterator[None]:
+    """Staffs decoded inside use meter (carried in from the previous page) in the reranking."""
+    previous = _carried_process[0]
+    _carried_process[0] = meter
+    try:
+        yield
+    finally:
+        _carried_process[0] = previous
+
+
+def current_carried_meter() -> Fraction | None:
+    return _carried_process[0]
 
 
 @dataclass

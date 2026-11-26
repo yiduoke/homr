@@ -2,11 +2,13 @@ import argparse
 import glob
 import os
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 from functools import partial
 
 import cv2
@@ -55,6 +57,14 @@ from homr.staff_parsing import parse_staffs
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
 from homr.system_repair import repair_systems
 from homr.title_detection import TitleAndTempo, detect_title, download_ocr_weights
+from homr.transformer.bar_fill import (
+    carried_meter as use_carried_meter,
+)
+from homr.transformer.bar_fill import (
+    meter_carry_enabled,
+    page_meter,
+    prints_other_meter,
+)
 from homr.transformer.configs import Config, default_config
 from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
@@ -202,11 +212,20 @@ class RecognizedPage:
     tempo_text: str = ""
 
 
-def recognize_page(image_path: str, config: ProcessingConfig) -> RecognizedPage:
+def recognize_page(
+    image_path: str, config: ProcessingConfig, carried_meter: Fraction | None = None
+) -> RecognizedPage:
     """
     Segmentation, staff detection and transformer for a page. It doesn't depend on any other
     page, so pages can be recognized in parallel. Use write_page for the result.
+    carried_meter: the meter in force at the end of the previous page, for the reranking of
+    the beam search (HOMR_METER_CARRY, see run_homr).
     """
+    with use_carried_meter(carried_meter):
+        return _recognize_page(image_path, config)
+
+
+def _recognize_page(image_path: str, config: ProcessingConfig) -> RecognizedPage:
     eprint("Processing " + image_path)
     xml_file = replace_extension(image_path, ".musicxml")
     debug_cleanup: Debug | None = None
@@ -606,6 +625,30 @@ def continue_tuplets(xml_paths: list[str]) -> None:
         first_bar += max((len(part.findall("measure")) for part in root.findall("part")), default=0)
 
 
+class _MeterCarry:
+    """
+    HOMR_METER_CARRY=1: the reranking of the beam search (bar_fill.py) judges the bars of a
+    staff without a time signature by the median length of its bars, which a page without a
+    printed time signature (the signature stands on the first page) gets wrong when many bars
+    are misread. Here the pages are recognized in parallel as always (and their beam
+    hypotheses stored, HOMR_BEAM_DUMP), then, in the order of the pages, a page which prints no
+    other time signature is chosen again under the meter that the previous page ended with, if
+    the bars of that page confirmed it (bar_fill.page_meter). The decoder isn't run again.
+    """
+
+    def __init__(self, config: ProcessingConfig) -> None:
+        self.config = config
+        self.meter: Fraction | None = None
+
+    def page(self, image_file: str, page: RecognizedPage) -> RecognizedPage:
+        if self.meter is not None and not prints_other_meter(page.result_staffs, self.meter):
+            eprint("Reading", image_file, "again with the carried meter", self.meter)
+            page = recognize_page(image_file, self.config, carried_meter=self.meter)
+        self.meter = page_meter(page.result_staffs, self.meter)
+        eprint("Meter carried to the next page:", self.meter)
+        return page
+
+
 def run_homr(
     images: list,
     config: ProcessingConfig,
@@ -616,13 +659,18 @@ def run_homr(
     Runs homr on all images in a list and merges them into musicxml using relieur
     """
     eprint("Merging", len(images), "files:", images)
+    if meter_carry_enabled() and "HOMR_BEAM_DUMP" not in os.environ:
+        os.environ["HOMR_BEAM_DUMP"] = tempfile.mkdtemp(prefix="homr_beams_")
     xml_paths = []
     time_signatures = TimeSignatureMemory()
+    carry = _MeterCarry(config) if meter_carry_enabled() and len(images) > 1 else None
     for image_file, page, error in recognize_pages(images, config, workers):
         eprint("=========================================")
         try:
             if error is not None or page is None:
                 raise error or RuntimeError("No result for " + image_file)
+            if carry is not None:
+                page = carry.page(image_file, page)  # noqa: PLW2901 (the page to write)
             # The time signature of a page continues on the next one, so the pages
             # are written one after the other in their order
             xml_paths.append(write_page(page, xml_generator_args, time_signatures))

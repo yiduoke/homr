@@ -9,6 +9,7 @@ from PIL import Image
 
 from homr.parallelism import decoder_threads as default_decoder_threads
 from homr.simple_logging import eprint
+from homr.transformer.bar_fill import current_carried_meter
 from homr.transformer.configs import Config
 from homr.transformer.decoder_inference import ScoreDecoder, get_decoder
 from homr.transformer.encoder_inference import Encoder
@@ -77,12 +78,17 @@ class Staff2Score:
                 context = context.astype(context_dtype)
 
             # Make a prediction using decoder
+            extra = {}
+            carried = current_carried_meter()
+            if carried is not None:
+                extra["meter"] = carried
             out = decoder.generate(
                 start_token,
                 nonote_token,
                 seq_len=self.config.max_seq_len,
                 eos_token=self.config.eos_token,
                 context=context,
+                **extra,
             )
         finally:
             self._decoders.put(decoder)
