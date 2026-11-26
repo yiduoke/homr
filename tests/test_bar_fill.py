@@ -189,5 +189,31 @@ class MeterCarryTest(unittest.TestCase):
         self.assertIsNone(current_carried_meter())
 
 
+class MeterCarryRunTest(unittest.TestCase):
+    def test_pages_are_read_again_under_the_carried_meter_unless_they_print_another(self) -> None:
+        from homr import main  # noqa: PLC0415
+
+        printed = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        plain = _twelve_eight(3)
+        other = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
+        calls: list[Fraction | None] = []
+
+        def again(image: str, config: object, carried_meter: Fraction | None = None) -> object:
+            calls.append(carried_meter)
+            return main.RecognizedPage(image, [plain], "")
+
+        carry = main._MeterCarry(None)  # type: ignore[arg-type]
+        with unittest.mock.patch.object(main, "recognize_page", again):
+            carry.page("p1", main.RecognizedPage("p1", [printed], ""))
+            self.assertEqual(calls, [])
+            self.assertEqual(carry.meter, Fraction(3, 2))
+            carry.page("p2", main.RecognizedPage("p2", [plain], ""))
+            self.assertEqual(calls, [Fraction(3, 2)])
+            self.assertEqual(carry.meter, Fraction(3, 2))
+            carry.page("p3", main.RecognizedPage("p3", [other], ""))
+            self.assertEqual(calls, [Fraction(3, 2)])  # printed change: not read again
+            self.assertIsNone(carry.meter)  # 3/4 is not confirmed by 12/8 bars
+
+
 if __name__ == "__main__":
     unittest.main()
