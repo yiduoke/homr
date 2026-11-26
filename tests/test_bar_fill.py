@@ -169,6 +169,25 @@ class MeterCarryTest(unittest.TestCase):
     def test_one_filled_bar_is_not_a_confirmation_of_a_carried_meter(self) -> None:
         self.assertIsNone(page_meter([_twelve_eight(1)], Fraction(3, 2)))
 
+    def test_a_staff_of_fewer_than_three_bars_is_not_reranked_by_the_carried_meter(self) -> None:
+        triplets = _symbols(
+            "\n".join(
+                "note_12 C5 _ _ _ upper" if i < 12 else "barline . . . . ." for i in range(13)
+            )
+        )
+        eights = _twelve_eight(1)
+        hyps = [Hypothesis(triplets, -1.0), Hypothesis(eights, -2.0)]
+        greedy = Hypothesis(triplets, -1.0)
+        # one bar: the carried 12/8 is ignored, the greedy reading stands
+        self.assertIs(choose(hyps, Fraction(3, 2), greedy).symbols, triplets)
+        # three bars of each: the carried meter picks the reading that fills it
+        three_triplets = triplets + triplets + triplets
+        three_eights = _twelve_eight(3)
+        hyps3 = [Hypothesis(three_triplets, -1.0), Hypothesis(three_eights, -2.0)]
+        self.assertIs(
+            choose(hyps3, Fraction(3, 2), Hypothesis(three_triplets, -1.0)).symbols, three_eights
+        )
+
     def test_a_printed_change_replaces_the_carried_meter(self) -> None:
         staff = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
         self.assertTrue(prints_other_meter([staff], Fraction(3, 4)))

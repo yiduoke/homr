@@ -195,6 +195,9 @@ def _printed_length(symbol: EncodedSymbol) -> Fraction | None:
         return None
 
 
+MIN_CARRY_BARS = 3  # closed bars a staff needs for the carried meter to re-rank it
+
+
 def meter_carry_enabled() -> bool:
     """HOMR_METER_CARRY=1: the meter of a page is carried over to the reranking of the next."""
     return os.environ.get("HOMR_METER_CARRY", "0") == "1"
@@ -279,6 +282,10 @@ def choose(
     mode = os.environ.get("HOMR_BEAM_RERANK", "anchored")
     if mode == "0":
         return hypotheses[0]
+    if meter is not None and len(closed_bars((greedy or hypotheses[0]).symbols)) < MIN_CARRY_BARS:
+        # A staff of one or two bars is too short for a carried meter to tell its hypotheses
+        # apart (the bar fill of a dense bar is not accuracy): read as without a carry
+        meter = None
     best = rerank(hypotheses, meter)
     if mode in {"fill", "1"} or greedy is None:
         return best

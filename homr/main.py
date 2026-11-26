@@ -633,7 +633,7 @@ class _MeterCarry:
     are misread. Here the pages are recognized in parallel as always (and their beam
     hypotheses stored, HOMR_BEAM_DUMP), then, in the order of the pages, a page which prints no
     other time signature is chosen again under the meter that the previous page ended with, if
-    the bars of that page confirmed it (bar_fill.page_meter). The decoder isn't run again.
+    the page printed it or its bars confirmed it (bar_fill.page_meter). The decoder isn't run again.
     """
 
     def __init__(self, config: ProcessingConfig) -> None:
