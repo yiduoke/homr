@@ -5,10 +5,14 @@ from fractions import Fraction
 
 from homr.transformer.bar_fill import (
     Hypothesis,
+    carried_meter,
     choose,
     closed_bars,
+    current_carried_meter,
     last_printed_meter,
     misfit_bars,
+    page_meter,
+    prints_other_meter,
     rerank,
 )
 from training.transformer.training_vocabulary import read_token_lines
@@ -115,6 +119,127 @@ class ChooseTest(unittest.TestCase):
         self.assertIs(choose(hyps, None, greedy), hyps[1])
         os.environ["HOMR_BEAM_RERANK"] = "0"
         self.assertIs(choose(hyps, None, greedy), hyps[0])
+
+
+TWELVE_EIGHT_BARS = """
+note_8 C5 _ _ _ upper
+note_8 D5 _ _ _ upper
+note_8 E5 _ _ _ upper
+note_8 F5 _ _ _ upper
+note_8 G5 _ _ _ upper
+note_8 A5 _ _ _ upper
+note_8 B5 _ _ _ upper
+note_8 C6 _ _ _ upper
+note_8 B5 _ _ _ upper
+note_8 A5 _ _ _ upper
+note_8 G5 _ _ _ upper
+note_8 F5 _ _ _ upper
+barline . . . . .
+"""
+
+
+def _twelve_eight(bars: int, printed: str = "") -> list:
+    return _symbols(printed + TWELVE_EIGHT_BARS * bars)
+
+
+class MeterCarryTest(unittest.TestCase):
+    def test_a_meter_confirmed_by_the_bars_is_carried(self) -> None:
+        staff = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        self.assertEqual(page_meter([staff], None), Fraction(3, 2))
+
+    def test_a_page_without_a_signature_continues_the_carried_meter(self) -> None:
+        self.assertEqual(page_meter([_twelve_eight(3)], Fraction(3, 2)), Fraction(3, 2))
+
+    def test_a_printed_signature_is_carried_without_bar_confirmation(self) -> None:
+        # the bars do not follow the printed 3/4 (twelve-eight bars), the signature still stands
+        staff = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
+        self.assertEqual(page_meter([staff], None), Fraction(3, 4))
+        # even when the page's bars are mostly misfits (Chopin Op. 10/10 page 1: 7 of 19 filled)
+        staff = _symbols("timeSignature_12/8 . . . . .\n") + _twelve_eight(1)
+        self.assertEqual(page_meter([staff], Fraction(3, 4)), Fraction(3, 2))
+
+    def test_the_last_printed_signature_wins(self) -> None:
+        first = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        second = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
+        self.assertEqual(page_meter([first, second], None), Fraction(3, 4))
+
+    def test_a_meter_the_bars_do_not_follow_is_dropped(self) -> None:
+        self.assertIsNone(page_meter([_twelve_eight(3)], Fraction(3, 4)))
+
+    def test_one_filled_bar_is_not_a_confirmation_of_a_carried_meter(self) -> None:
+        self.assertIsNone(page_meter([_twelve_eight(1)], Fraction(3, 2)))
+
+    def test_a_staff_of_fewer_than_three_bars_is_not_reranked_by_the_carried_meter(self) -> None:
+        triplets = _symbols(
+            "\n".join(
+                "note_12 C5 _ _ _ upper" if i < 12 else "barline . . . . ." for i in range(13)
+            )
+        )
+        eights = _twelve_eight(1)
+        hyps = [Hypothesis(triplets, -1.0), Hypothesis(eights, -2.0)]
+        greedy = Hypothesis(triplets, -1.0)
+        # one bar: the carried 12/8 is ignored, the greedy reading stands
+        self.assertIs(choose(hyps, Fraction(3, 2), greedy).symbols, triplets)
+        # three bars of each: the carried meter picks the reading that fills it
+        three_triplets = triplets + triplets + triplets
+        three_eights = _twelve_eight(3)
+        hyps3 = [Hypothesis(three_triplets, -1.0), Hypothesis(three_eights, -2.0)]
+        self.assertIs(
+            choose(hyps3, Fraction(3, 2), Hypothesis(three_triplets, -1.0)).symbols, three_eights
+        )
+
+    def test_a_printed_change_replaces_the_carried_meter(self) -> None:
+        staff = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        self.assertTrue(prints_other_meter([staff], Fraction(3, 4)))
+        self.assertFalse(prints_other_meter([staff], Fraction(3, 2)))
+        self.assertFalse(prints_other_meter([_twelve_eight(2)], Fraction(3, 2)))
+
+    def test_no_meter_without_a_signature_or_carry(self) -> None:
+        self.assertIsNone(page_meter([_twelve_eight(3)], None))
+
+    def test_the_carried_meter_decides_the_rerank_of_a_page_without_signature(self) -> None:
+        # Eight triplet eighths per bar (4/4 in triplets) against twelve plain eighths
+        triplets = _symbols(
+            "\n".join(
+                "note_12 C5 _ _ _ upper" if i < 12 else "barline . . . . ." for i in range(13)
+            )
+        )
+        eights = _twelve_eight(1)
+        hyps = [Hypothesis(triplets, -1.0), Hypothesis(eights, -2.0)]
+        self.assertEqual(misfit_bars(eights, Fraction(3, 2)), (0, 1))
+        self.assertIs(rerank(hyps, Fraction(3, 2)).symbols, eights)
+
+    def test_the_context_sets_and_restores_the_carried_meter(self) -> None:
+        self.assertIsNone(current_carried_meter())
+        with carried_meter(Fraction(3, 2)):
+            self.assertEqual(current_carried_meter(), Fraction(3, 2))
+        self.assertIsNone(current_carried_meter())
+
+
+class MeterCarryRunTest(unittest.TestCase):
+    def test_pages_are_read_again_under_the_carried_meter_unless_they_print_another(self) -> None:
+        from homr import main  # noqa: PLC0415
+
+        printed = _twelve_eight(3, "timeSignature_12/8 . . . . .\n")
+        plain = _twelve_eight(3)
+        other = _twelve_eight(3, "timeSignature_3/4 . . . . .\n")
+        calls: list[Fraction | None] = []
+
+        def again(image: str, config: object, carried_meter: Fraction | None = None) -> object:
+            calls.append(carried_meter)
+            return main.RecognizedPage(image, [plain], "")
+
+        carry = main._MeterCarry(None)  # type: ignore[arg-type]
+        with unittest.mock.patch.object(main, "recognize_page", again):
+            carry.page("p1", main.RecognizedPage("p1", [printed], ""))
+            self.assertEqual(calls, [])
+            self.assertEqual(carry.meter, Fraction(3, 2))
+            carry.page("p2", main.RecognizedPage("p2", [plain], ""))
+            self.assertEqual(calls, [Fraction(3, 2)])
+            self.assertEqual(carry.meter, Fraction(3, 2))
+            carry.page("p3", main.RecognizedPage("p3", [other], ""))
+            self.assertEqual(calls, [Fraction(3, 2)])  # printed change: not read again
+            self.assertEqual(carry.meter, Fraction(3, 4))  # printed: carried without confirmation
 
 
 if __name__ == "__main__":
