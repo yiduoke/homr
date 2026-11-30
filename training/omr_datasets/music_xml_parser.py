@@ -636,7 +636,7 @@ def _process_attributes(part: TokensPart, attribute: ET.Element) -> int:
         fifths = _text(_child(keys[0], "fifths"), "0")
         part.append_symbol(EncodedSymbol(f"keySignature_{int(fifths)}"))
     if len(times) > 0:
-        time_token = _time_signature_token(times[0])
+        time_token = _time_signature_token(times[0], strict=not part.sounding_pitch)
         if time_token is not None:
             part.append_symbol(EncodedSymbol(time_token))
 
@@ -647,7 +647,7 @@ def _process_attributes(part: TokensPart, attribute: ET.Element) -> int:
     return multiple_rest_duration
 
 
-def _time_signature_token(time: ET.Element) -> str | None:
+def _time_signature_token(time: ET.Element, strict: bool = True) -> str | None:
     """
     The token for what the image shows: C and cut C for symbol="common" and "cut"
     (whatever the numbers are), nothing for a hidden time signature, else the numbers.
@@ -664,7 +664,9 @@ def _time_signature_token(time: ET.Element) -> str | None:
     beat_types = _children(time, "beat-type")
     if len(beats) != 1 or len(beat_types) != 1:
         raise UnsupportedTimeSignatureError("Unsupported time signature without a single meter")
-    return numeric_time_signature_token(_text(beats[0]).strip(), _text(beat_types[0]).strip())
+    return numeric_time_signature_token(
+        _text(beats[0]).strip(), _text(beat_types[0]).strip(), strict
+    )
 
 
 def _clef_name(sign: str, line: str, octave_change: int, part: TokensPart) -> str:

@@ -5,10 +5,34 @@ import xml.etree.ElementTree as ET
 
 from homr.music_xml_generator import XmlGeneratorArguments, generate_xml
 from training.omr_datasets.music_xml_parser import music_xml_string_to_tokens
+from training.omr_datasets.time_signatures import UnsupportedTimeSignatureError
 from training.transformer.training_vocabulary import (
     read_token_lines,
     token_lines_to_str,
 )
+
+
+class TestRecognisedMeterOutsideTheVocabulary(unittest.TestCase):
+    """
+    The pipeline writes the meter it computed for a bar, e.g. 1/2 (Polish scores page 84).
+    Scoring that result must not fail, the conversions of training data still skip it.
+    """
+
+    xml = (
+        '<score-partwise version="4.0"><part id="P1"><measure><attributes><divisions>1</divisions>'
+        "<time><beats>1</beats><beat-type>2</beat-type></time></attributes>"
+        "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration>"
+        "<voice>1</voice><type>half</type></note></measure></part></score-partwise>"
+    )
+
+    def test_scoring_reads_the_meter(self) -> None:
+        voices = music_xml_string_to_tokens(self.xml, sounding_pitch=True)
+        rhythms = [s.rhythm for voice in voices for measure in voice for s in measure]
+        self.assertIn("timeSignature_1/2", rhythms)
+
+    def test_dataset_conversion_still_skips_it(self) -> None:
+        with self.assertRaises(UnsupportedTimeSignatureError):
+            music_xml_string_to_tokens(self.xml)
 
 
 class TestMusicXmlParser(unittest.TestCase):
