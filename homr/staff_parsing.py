@@ -14,6 +14,7 @@ from homr.debug import Debug
 from homr.hires_page import HiresPage
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
+from homr.number_recognition import digit_cnn_enabled, read_numbers
 from homr.octave_bracket_rows import find_dashed_line_rows, find_top_of_content
 from homr.octave_bracket_strict import strict_region_y
 from homr.piano_staffs import STAFFS_PER_SYSTEM as STAFFS_PER_PIANO_SYSTEM
@@ -238,9 +239,26 @@ def prepare_staff_image(
     regions: StaffRegions,
     hires: HiresPage | None = None,
 ) -> tuple[NDArray, Staff, PointMapping]:
+    prepared = prepare_staff_image_with_image_staff(
+        debug, index, staff, staff_image, regions, hires
+    )
+    return prepared[0], prepared[1], prepared[2]
+
+
+def prepare_staff_image_with_image_staff(
+    debug: Debug,
+    index: int,
+    staff: Staff,
+    staff_image: NDArray,
+    regions: StaffRegions,
+    hires: HiresPage | None = None,
+) -> tuple[NDArray, Staff, PointMapping, Staff | None]:
     """
-    Returns the staff image for the transformer, the staff in the coordinates of that image
-    and a mapping from the coordinates of that image back to the coordinates of the page.
+    Returns the staff image for the transformer, the staff (before the dewarping, as the
+    transformer's decoding uses it), a mapping from the coordinates of that image back to the
+    coordinates of the page, and, with the digit CNN on (default), the staff in the coordinates
+    of the staff image (for the digit CNN, which crops the image around the staff lines and bar
+    lines).
 
     The crop rectangle and the layout on the canvas are always derived from the page image
     and its staff coordinates. With hires (HOMR_HIRES_DIR) the pixels are cut from a render
@@ -288,6 +306,9 @@ def prepare_staff_image(
     before_canvas_shape = staff_image.shape
     staff_image = center_image_on_canvas(staff_image, image_dimensions, canvas=canvas)
     canvas_content_shape = (int(image_dimensions[1]), int(image_dimensions[0]))
+    canvas_y_offset = _canvas_y_offset(canvas_content_shape[0], canvas=canvas)
+    scale_x = canvas_content_shape[1] / before_canvas_shape[1]
+    scale_y = canvas_content_shape[0] / before_canvas_shape[0]
     undo_enlarging: PointMapping = identity
     if canvas != (tr_omr_max_height, tr_omr_max_width):
         enlarged = cv2.resize(staff_image, (tr_omr_max_width, tr_omr_max_height))
@@ -302,6 +323,17 @@ def prepare_staff_image(
         undo_crop1,
         undo_scaling,
     )
+    enlarge_x = staff_image.shape[1] / canvas[1]
+    enlarge_y = staff_image.shape[0] / canvas[0]
+    final_top_left = top_left
+
+    def to_staff_image(point: tuple[float, float]) -> tuple[float, float]:
+        x, y = dewarp.dewarp_point(point)
+        x = (x - final_top_left[0]) * scale_x
+        y = (y - final_top_left[1]) * scale_y + canvas_y_offset
+        return x * enlarge_x, y * enlarge_y
+
+    image_staff = staff.transform_coordinates(to_staff_image) if digit_cnn_enabled() else None
     debug.write_image_with_fixed_suffix(f"_staff-{index}_input.jpg", staff_image)
     if debug.debug:
         transformed_staff = _dewarp_staff(staff, dewarp, top_left, scaling_factor)
@@ -321,7 +353,7 @@ def prepare_staff_image(
         debug.write_image_with_fixed_suffix(
             f"_staff-{index}_debug_annotated.jpg", transformed_staff_image
         )
-    return staff_image, staff, to_page
+    return staff_image, staff, to_page, image_staff
 
 
 def _dewarp_staff(
@@ -364,6 +396,7 @@ class StartedStaff:
     staff_to_page: PointMapping
     page_to_input_image: PointMapping
     future: "Future[list[EncodedSymbol]]"
+    image_staff: Staff | None = None
 
 
 def start_parse_staff_image(
@@ -376,19 +409,28 @@ def start_parse_staff_image(
     page_to_input_image: PointMapping = identity,
     hires: HiresPage | None = None,
 ) -> StartedStaff:
-    staff_image, transformed_staff, staff_to_page = prepare_staff_image(
-        debug, index, staff, image, regions=regions, hires=hires
+    staff_image, transformed_staff, staff_to_page, image_staff = (
+        prepare_staff_image_with_image_staff(debug, index, staff, image, regions, hires)
     )
     eprint("Running TrOmr inference on staff image", index)
     future = start_parse_staff_tromr(transformed_staff, staff_image, config)
     return StartedStaff(
-        index, debug, transformed_staff, staff_image, staff_to_page, page_to_input_image, future
+        index,
+        debug,
+        transformed_staff,
+        staff_image,
+        staff_to_page,
+        page_to_input_image,
+        future,
+        image_staff,
     )
 
 
 def finish_parse_staff_image(started: StartedStaff) -> list[EncodedSymbol]:
     debug, staff_image = started.debug, started.staff_image
     result = finish_parse_staff_tromr(started.staff, started.future.result())
+    if started.image_staff is not None:
+        result = read_numbers(staff_image, result, started.image_staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
         if center is not None:

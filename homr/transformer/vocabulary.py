@@ -557,7 +557,8 @@ class EncodedSymbol:
 
     def remove_tuplet(self) -> "EncodedSymbol":
         match = re.match(r"(note|rest)_(\d+)(.*)", self.rhythm)
-        if not match:
+        # The number of a multirest, e.g. rest_5m, is a count of measures (upstream homr)
+        if not match or match[3] == "m":
             return self
         duration = int(match[2])
         if duration % 3 == 0:

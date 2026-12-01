@@ -38,6 +38,7 @@ from homr.music_xml_generator import (
 )
 from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
+from homr.number_recognition import digit_cnn_enabled
 from homr.onnx_providers import coreml_available, cuda_available, rocm_available
 from homr.parallelism import default_workers, map_in_order
 from homr.pdf_utils import render_pdf_to_image
@@ -506,6 +507,8 @@ RELEASE_SHA256 = {
     "encoder_pytorch_model_meteracc-r2s7-afae0e3_fp16.zip": (
         "de7824d5ff80119e6f2cc9792e76762ed9727c4e8ea02bb59788c105a8667fa2"
     ),
+    # Digit CNN (upstream's asset, fetched from UPSTREAM_RELEASE_URL, on by default).
+    "numbers_v1.zip": "9e110413494360be33db1653a403df90085f2cf3e73e6b34cfa7519fdd027473",
 }
 
 
@@ -548,6 +551,10 @@ def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_enc
 
     models.append(staff_relations.model_path)
     models.append(staff_relations.horizontal_model_path)
+    if digit_cnn_enabled():
+        from homr import number_recognition  # noqa: PLC0415
+
+        models.append(number_recognition.model_path)
     missing_models = [model for model in models if not os.path.exists(model)]
 
     if len(missing_models) == 0:
