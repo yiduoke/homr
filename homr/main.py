@@ -627,8 +627,9 @@ def continue_tuplets(xml_paths: list[str]) -> None:
 
 class _MeterCarry:
     """
-    HOMR_METER_CARRY=1: the reranking of the beam search (bar_fill.py) judges the bars of a
-    staff without a time signature by the median length of its bars, which a page without a
+    On by default (HOMR_METER_CARRY=0 turns it off): the reranking of the beam search
+    (bar_fill.py) judges the bars of a staff without a time signature by the median length of
+    its bars, which a page without a
     printed time signature (the signature stands on the first page) gets wrong when many bars
     are misread. Here the pages are recognized in parallel as always (and their beam
     hypotheses stored, HOMR_BEAM_DUMP), then, in the order of the pages, a page which prints no

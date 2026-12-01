@@ -199,8 +199,8 @@ MIN_CARRY_BARS = 3  # closed bars a staff needs for the carried meter to re-rank
 
 
 def meter_carry_enabled() -> bool:
-    """HOMR_METER_CARRY=1: the meter of a page is carried over to the reranking of the next."""
-    return os.environ.get("HOMR_METER_CARRY", "0") == "1"
+    """On unless HOMR_METER_CARRY=0: the meter of a page is carried over to the next one."""
+    return os.environ.get("HOMR_METER_CARRY", "1") != "0"
 
 
 _carried_process: list[Fraction | None] = [None]

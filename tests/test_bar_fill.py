@@ -1,6 +1,8 @@
 import os
+import tempfile
 import unittest
 import unittest.mock
+import xml.etree.ElementTree as ET
 from fractions import Fraction
 
 from homr.transformer.bar_fill import (
@@ -10,6 +12,7 @@ from homr.transformer.bar_fill import (
     closed_bars,
     current_carried_meter,
     last_printed_meter,
+    meter_carry_enabled,
     misfit_bars,
     page_meter,
     prints_other_meter,
@@ -240,6 +243,66 @@ class MeterCarryRunTest(unittest.TestCase):
             carry.page("p3", main.RecognizedPage("p3", [other], ""))
             self.assertEqual(calls, [Fraction(3, 2)])  # printed change: not read again
             self.assertEqual(carry.meter, Fraction(3, 4))  # printed: carried without confirmation
+
+
+class MeterCarryDefaultTest(unittest.TestCase):
+    """The carry is on unless HOMR_METER_CARRY=0, and then run_homr behaves as without it."""
+
+    def setUp(self) -> None:
+        self.env = unittest.mock.patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        os.environ.pop("HOMR_METER_CARRY", None)
+        os.environ.pop("HOMR_BEAM_DUMP", None)
+
+    def tearDown(self) -> None:
+        self.env.stop()
+
+    def test_on_by_default_and_off_with_zero(self) -> None:
+        self.assertTrue(meter_carry_enabled())
+        os.environ["HOMR_METER_CARRY"] = "1"
+        self.assertTrue(meter_carry_enabled())
+        os.environ["HOMR_METER_CARRY"] = "0"
+        self.assertFalse(meter_carry_enabled())
+
+    def _run(self) -> tuple[list[str], bool]:
+        from homr import main  # noqa: PLC0415
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        images = [os.path.join(tmp.name, f"p{i}.png") for i in (1, 2)]
+        pages = [main.RecognizedPage(image, [_twelve_eight(3)], "") for image in images]
+        order: list[str] = []
+
+        def recognized(images: list, config: object, workers: object = None) -> list:
+            return [(page.xml_file, page, None) for page in pages]
+
+        class Spy(main._MeterCarry):
+            def page(self, image_file: str, page: main.RecognizedPage) -> main.RecognizedPage:
+                order.append(image_file)
+                return page
+
+        with (
+            unittest.mock.patch.object(main, "recognize_pages", recognized),
+            unittest.mock.patch.object(main, "_MeterCarry", Spy),
+            unittest.mock.patch.object(main, "write_page", lambda *args: "/nonexistent.xml"),
+            unittest.mock.patch.object(main, "continue_tuplets"),
+            unittest.mock.patch.object(
+                main, "process_concat", lambda paths: (ET.Element("x"), 0, 0)
+            ),
+        ):
+            main.run_homr(images, None, None)  # type: ignore[arg-type]
+        return order, "HOMR_BEAM_DUMP" in os.environ
+
+    def test_run_homr_carries_by_default(self) -> None:
+        order, dump = self._run()
+        self.assertEqual([os.path.basename(p) for p in order], ["p1.png", "p2.png"])
+        self.assertTrue(dump)  # the beam hypotheses are stored for the second reading
+
+    def test_run_homr_without_carry_when_opted_out(self) -> None:
+        os.environ["HOMR_METER_CARRY"] = "0"
+        order, dump = self._run()
+        self.assertEqual(order, [])
+        self.assertFalse(dump)
 
 
 if __name__ == "__main__":
